@@ -162,8 +162,9 @@ class VaultStore(private val file: File) {
     }
 
     fun add(cat: String, site: String, user: String, pw: String) {
-        items.add(0, Entry(UUID.randomUUID().toString(), cat, site, user, pw))
-        persist()
+        val entry = Entry(UUID.randomUUID().toString(), cat, site, user, pw)
+        persist(savedEntries = listOf(entry) + items)
+        items.add(0, entry)
     }
 
     fun remove(id: String) {
@@ -171,9 +172,26 @@ class VaultStore(private val file: File) {
         persist()
     }
 
-    private fun persist(savedCategories: List<Category> = customCategories) {
+    fun importLogins(logins: List<LoginCandidate>): Int {
+        check(unlocked)
+        val seen = items.mapTo(mutableSetOf()) { Triple(it.site, it.user, it.pw) }
+        val added = logins.mapNotNull { login ->
+            if (!seen.add(Triple(login.site, login.username, login.password))) return@mapNotNull null
+            Entry(UUID.randomUUID().toString(), "navegadores", login.site, login.username, login.password)
+        }
+        if (added.isNotEmpty()) {
+            persist(savedEntries = added + items)
+            items.addAll(0, added)
+        }
+        return added.size
+    }
+
+    private fun persist(
+        savedCategories: List<Category> = customCategories,
+        savedEntries: List<Entry> = items
+    ) {
         val arr = JSONArray()
-        items.forEach {
+        savedEntries.forEach {
             arr.put(JSONObject().put("id", it.id).put("cat", it.cat).put("site", it.site).put("user", it.user).put("pw", it.pw))
         }
         val categoryArray = JSONArray()

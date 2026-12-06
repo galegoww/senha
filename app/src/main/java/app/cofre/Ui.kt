@@ -42,9 +42,32 @@ private val nightColors = darkColorScheme(
 )
 
 @Composable
-fun Root(store: VaultStore) {
-    if (store.unlocked) MaterialTheme(colorScheme = nightColors) { Home(store) }
-    else LockScreen(store)
+fun Root(store: VaultStore, pendingLogin: LoginCandidate?, onLoginHandled: () -> Unit) {
+    if (store.unlocked) MaterialTheme(colorScheme = nightColors) {
+        Home(store)
+        if (pendingLogin != null) key(pendingLogin) {
+            var saveError by remember { mutableStateOf(false) }
+            EntryDialog(
+                store = store, title = "Salvar login", initialCat = "navegadores",
+                initialPw = pendingLogin.password, initialSite = pendingLogin.site,
+                initialUser = pendingLogin.username, revealInitialPassword = false,
+                onDismiss = onLoginHandled,
+                onSave = { category, site, user, password ->
+                    try {
+                        store.add(category, site, user, password)
+                        onLoginHandled()
+                    } catch (_: java.io.IOException) {
+                        saveError = true
+                    }
+                }
+            )
+            if (saveError) AlertDialog(
+                onDismissRequest = { saveError = false },
+                text = { Text("Não foi possível salvar o login.") },
+                confirmButton = { TextButton(onClick = { saveError = false }) { Text("OK") } }
+            )
+        }
+    } else LockScreen(store)
 }
 
 @Composable
@@ -142,6 +165,7 @@ fun Home(store: VaultStore) {
             TopAppBar(
                 title = { Text("Cofre", fontWeight = FontWeight.Bold) },
                 actions = {
+                    CredentialOptions(store)
                     IconButton(onClick = { store.lock() }) {
                         Icon(Icons.Default.Lock, contentDescription = "Bloquear")
                     }
@@ -260,13 +284,16 @@ fun EntryDialog(
     initialPw: String,
     initialCat: String,
     onDismiss: () -> Unit,
-    onSave: (cat: String, site: String, user: String, pw: String) -> Unit
+    onSave: (cat: String, site: String, user: String, pw: String) -> Unit,
+    initialSite: String = "",
+    initialUser: String = "",
+    revealInitialPassword: Boolean = initialPw.isNotEmpty()
 ) {
     var cat by remember { mutableStateOf(initialCat) }
-    var site by remember { mutableStateOf("") }
-    var user by remember { mutableStateOf("") }
+    var site by remember { mutableStateOf(initialSite) }
+    var user by remember { mutableStateOf(initialUser) }
     var pw by remember { mutableStateOf(initialPw) }
-    var show by remember { mutableStateOf(initialPw.isNotEmpty()) }
+    var show by remember { mutableStateOf(revealInitialPassword) }
     var error by remember { mutableStateOf(false) }
 
     AlertDialog(
