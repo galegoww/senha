@@ -144,6 +144,7 @@ fun LockScreen(store: VaultStore) {
                         },
                         enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp)
                     ) { Text(if (busy) "Aguarde…" else if (first) "Criar cofre" else "Desbloquear cofre") }
+                    if (!first) BiometricUnlockButton(store)
                     Spacer(Modifier.height(16.dp))
                     Text(
                         "Senhas salvas neste aparelho",

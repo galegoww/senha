@@ -117,10 +117,25 @@ class VaultStore(private val file: File) {
         unlocked = true
     }
 
-    fun open(pw: CharArray): Boolean = try {
+    fun open(pw: CharArray): Boolean = openWithKey { salt -> Crypto.deriveKey(pw, salt) }
+
+    fun openWithBiometric(rawKey: ByteArray): Boolean =
+        openWithKey { SecretKeySpec(rawKey, "AES") }
+
+    fun wrapBiometricKey(cipher: Cipher): ByteArray? {
+        if (!unlocked) return null
+        val rawKey = key?.encoded ?: return null
+        return try {
+            cipher.doFinal(rawKey)
+        } finally {
+            rawKey.fill(0)
+        }
+    }
+
+    private fun openWithKey(loadKey: (ByteArray) -> SecretKey): Boolean = try {
         val data = android.util.AtomicFile(file).readFully()
         val s = data.copyOfRange(0, 16)
-        val k = Crypto.deriveKey(pw, s)
+        val k = loadKey(s)
         val payload = String(Crypto.decrypt(k, data.copyOfRange(16, data.size)), Charsets.UTF_8)
         val document = org.json.JSONTokener(payload).nextValue()
         val arr = if (document is JSONObject) document.getJSONArray("entries") else document as JSONArray

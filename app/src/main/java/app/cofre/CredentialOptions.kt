@@ -26,6 +26,7 @@ fun CredentialOptions(store: VaultStore) {
     var menu by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<List<LoginCandidate>?>(null) }
     var status by remember { mutableStateOf("") }
+    val biometric = rememberVaultBiometric()
     val openCsv = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             try {
@@ -54,6 +55,16 @@ fun CredentialOptions(store: VaultStore) {
                 menu = false
                 openCsv.launch(arrayOf("text/*", "application/csv", "application/octet-stream"))
             })
+            if (biometric != null) {
+                DropdownMenuItem(
+                    text = { Text(if (biometric.enabled) "Desativar desbloqueio por digital" else "Ativar desbloqueio por digital") },
+                    onClick = {
+                        menu = false
+                        if (biometric.enabled) biometric.disable { result -> status = result }
+                        else biometric.enable(store) { result -> status = result }
+                    }
+                )
+            }
             if (Build.VERSION.SDK_INT >= 28) {
                 DropdownMenuItem(text = { Text("Ativar salvamento pelo Android") }, onClick = {
                     menu = false
