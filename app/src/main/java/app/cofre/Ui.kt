@@ -1,5 +1,6 @@
 package app.cofre
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -7,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
@@ -18,6 +20,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -178,28 +181,14 @@ fun GeneratorTab(store: VaultStore) {
     }
 
     if (saving) {
-        var site by remember { mutableStateOf("") }
-        var user by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { saving = false },
-            title = { Text("Salvar no cofre") },
-            text = {
-                Column {
-                    OutlinedTextField(site, { site = it }, label = { Text("Site ou app") }, singleLine = true)
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(user, { user = it }, label = { Text("Usuário ou e-mail") }, singleLine = true)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (site.isNotBlank()) {
-                        store.add(site.trim(), user.trim(), pw)
-                        saving = false
-                        android.widget.Toast.makeText(ctx, "Salva no cofre", android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                }) { Text("Salvar") }
-            },
-            dismissButton = { TextButton(onClick = { saving = false }) { Text("Cancelar") } }
+        EntryDialog(
+            title = "Salvar no cofre", initialPw = pw, initialCat = "bancos",
+            onDismiss = { saving = false },
+            onSave = { c, s, u, p ->
+                store.add(c, s, u, p)
+                saving = false
+                android.widget.Toast.makeText(ctx, "Salva no cofre", android.widget.Toast.LENGTH_SHORT).show()
+            }
         )
     }
 }
@@ -216,31 +205,147 @@ private fun Opt(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     }
 }
 
+/** Diálogo para salvar senha: escolhe a categoria, o nome, o usuário e a senha (gerada ou digitada). */
+@Composable
+fun EntryDialog(
+    title: String,
+    initialPw: String,
+    initialCat: String,
+    onDismiss: () -> Unit,
+    onSave: (cat: String, site: String, user: String, pw: String) -> Unit
+) {
+    var cat by remember { mutableStateOf(initialCat) }
+    var site by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf("") }
+    var pw by remember { mutableStateOf(initialPw) }
+    var show by remember { mutableStateOf(initialPw.isNotEmpty()) }
+    var error by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Categories.forEach { k ->
+                        FilterChip(
+                            selected = cat == k.id, onClick = { cat = k.id },
+                            label = { Text("${k.emoji} ${k.label}") }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    site, { site = it; error = false }, label = { Text(categoryOf(cat).hint) },
+                    singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    user, { user = it }, label = { Text("Usuário, e-mail ou agência/conta") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    pw, { pw = it; error = false }, label = { Text("Senha") }, singleLine = true,
+                    visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = { TextButton(onClick = { show = !show }) { Text(if (show) "Ocultar" else "Mostrar") } },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (error) {
+                    Text("Informe o nome e a senha.", color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (site.isBlank() || pw.isEmpty()) error = true
+                else onSave(cat, site.trim(), user.trim(), pw)
+            }) { Text("Salvar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
 @Composable
 fun VaultTab(store: VaultStore) {
     var q by remember { mutableStateOf("") }
-    val list = store.items.filter { (it.site + " " + it.user).contains(q, ignoreCase = true) }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        OutlinedTextField(
-            value = q, onValueChange = { q = it }, placeholder = { Text("Buscar no cofre") },
-            singleLine = true, modifier = Modifier.fillMaxWidth()
-        )
-        if (list.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    if (store.items.isEmpty()) "Cofre vazio. Gere uma senha e toque em Salvar no cofre."
-                    else "Nada encontrado para essa busca.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(vertical = 12.dp)
+    var filter by remember { mutableStateOf("") }
+    var adding by remember { mutableStateOf(false) }
+
+    val list = store.items.filter {
+        (filter.isEmpty() || it.cat == filter) && (it.site + " " + it.user).contains(q, ignoreCase = true)
+    }
+    val groups = Categories.mapNotNull { c ->
+        val l = list.filter { it.cat == c.id }
+        if (l.isEmpty()) null else c to l
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(list, key = { it.id }) { EntryCard(store, it) }
+                FilterChip(
+                    selected = filter.isEmpty(), onClick = { filter = "" },
+                    label = { Text("Todos (${store.items.size})") }
+                )
+                Categories.forEach { k ->
+                    val count = store.items.count { it.cat == k.id }
+                    FilterChip(
+                        selected = filter == k.id, onClick = { filter = k.id },
+                        label = { Text("${k.emoji} ${k.label} ($count)") }
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = q, onValueChange = { q = it }, placeholder = { Text("Buscar no cofre") },
+                singleLine = true, modifier = Modifier.fillMaxWidth()
+            )
+            if (list.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        if (store.items.isEmpty()) "Cofre vazio. Toque em + para adicionar sua primeira senha."
+                        else "Nada encontrado aqui.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp)
+                ) {
+                    groups.forEach { (c, l) ->
+                        item(key = "h-" + c.id) {
+                            Text(
+                                "${c.emoji}  ${c.label}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
+                        }
+                        items(l, key = { it.id }) { EntryCard(store, it) }
+                    }
+                }
             }
         }
+        FloatingActionButton(
+            onClick = { adding = true },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+        ) { Icon(Icons.Default.Add, contentDescription = "Adicionar senha") }
+    }
+
+    if (adding) {
+        EntryDialog(
+            title = "Adicionar senha", initialPw = "", initialCat = filter.ifEmpty { "bancos" },
+            onDismiss = { adding = false },
+            onSave = { c, s, u, p -> store.add(c, s, u, p); adding = false }
+        )
     }
 }
 

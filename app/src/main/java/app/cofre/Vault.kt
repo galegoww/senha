@@ -25,7 +25,20 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import kotlin.math.ln
 
-data class Entry(val id: String, val site: String, val user: String, val pw: String)
+data class Category(val id: String, val label: String, val emoji: String, val hint: String)
+
+val Categories = listOf(
+    Category("bancos", "Bancos", "🏦", "Nome do banco"),
+    Category("casa", "Casa", "🏠", "Item (Wi-Fi, alarme, cofre…)"),
+    Category("computador", "Computador", "💻", "Computador ou programa"),
+    Category("google", "Contas Google", "📧", "Conta Google"),
+    Category("navegadores", "Navegadores", "🌐", "Navegador (Chrome, Firefox…)"),
+    Category("outros", "Outros", "📁", "Site ou app"),
+)
+
+fun categoryOf(id: String) = Categories.firstOrNull { it.id == id } ?: Categories.last()
+
+data class Entry(val id: String, val cat: String, val site: String, val user: String, val pw: String)
 
 object Crypto {
     private val rng = SecureRandom()
@@ -108,7 +121,7 @@ class VaultStore(private val file: File) {
         val arr = JSONArray(String(Crypto.decrypt(k, data.copyOfRange(16, data.size))))
         val list = (0 until arr.length()).map {
             val o = arr.getJSONObject(it)
-            Entry(o.getString("id"), o.getString("site"), o.getString("user"), o.getString("pw"))
+            Entry(o.getString("id"), categoryOf(o.optString("cat", "outros")).id, o.getString("site"), o.getString("user"), o.getString("pw"))
         }
         salt = s; key = k
         items.clear(); items.addAll(list)
@@ -124,8 +137,8 @@ class VaultStore(private val file: File) {
         items.clear()
     }
 
-    fun add(site: String, user: String, pw: String) {
-        items.add(0, Entry(UUID.randomUUID().toString(), site, user, pw))
+    fun add(cat: String, site: String, user: String, pw: String) {
+        items.add(0, Entry(UUID.randomUUID().toString(), cat, site, user, pw))
         persist()
     }
 
@@ -137,7 +150,7 @@ class VaultStore(private val file: File) {
     private fun persist() {
         val arr = JSONArray()
         items.forEach {
-            arr.put(JSONObject().put("id", it.id).put("site", it.site).put("user", it.user).put("pw", it.pw))
+            arr.put(JSONObject().put("id", it.id).put("cat", it.cat).put("site", it.site).put("user", it.user).put("pw", it.pw))
         }
         val blob = Crypto.encrypt(key!!, arr.toString().toByteArray())
         val tmp = File(file.parentFile, "vault.tmp")

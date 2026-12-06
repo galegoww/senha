@@ -14,3 +14,9 @@ SEGURANCA
 - Bloqueia capturas de tela, bloqueia apos 1 min em segundo plano,
   e limpa a area de transferencia apos 30 s.
 - Sem permissao de internet.
+
+GERAR O APK SEM ANDROID STUDIO (GitHub)
+1. Crie uma conta em github.com e um repositorio novo (privado serve).
+2. Envie o conteudo desta pasta (Add file > Upload files), incluindo a pasta .github.
+3. Aba Actions > "Gerar APK" > Run workflow. Espere uns 5 minutos.
+4. Abra a execucao concluida e baixe "Cofre-apk" em Artifacts. Dentro do zip esta o app-debug.apk.
