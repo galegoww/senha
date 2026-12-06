@@ -36,8 +36,6 @@ val Categories = listOf(
     Category("outros", "Outros", "📁", "Site ou app"),
 )
 
-fun categoryOf(id: String) = Categories.firstOrNull { it.id == id } ?: Categories.last()
-
 data class Entry(val id: String, val cat: String, val site: String, val user: String, val pw: String)
 
 object Crypto {
@@ -101,6 +99,10 @@ class VaultStore(private val file: File) {
     var unlocked by mutableStateOf(false)
         private set
     val items = mutableStateListOf<Entry>()
+    private val customCategories = mutableStateListOf<Category>()
+    val categories: List<Category> get() = Categories + customCategories
+
+    fun categoryOf(id: String) = categories.firstOrNull { it.id == id } ?: Categories.last()
     private var key: SecretKey? = null
     private var salt = ByteArray(0)
 
@@ -110,21 +112,33 @@ class VaultStore(private val file: File) {
         salt = Crypto.randomBytes(16)
         key = Crypto.deriveKey(pw, salt)
         items.clear()
+        customCategories.clear()
         persist()
         unlocked = true
     }
 
     fun open(pw: CharArray): Boolean = try {
-        val data = file.readBytes()
+        val data = android.util.AtomicFile(file).readFully()
         val s = data.copyOfRange(0, 16)
         val k = Crypto.deriveKey(pw, s)
-        val arr = JSONArray(String(Crypto.decrypt(k, data.copyOfRange(16, data.size))))
+        val payload = String(Crypto.decrypt(k, data.copyOfRange(16, data.size)), Charsets.UTF_8)
+        val document = org.json.JSONTokener(payload).nextValue()
+        val arr = if (document is JSONObject) document.getJSONArray("entries") else document as JSONArray
+        val savedCategories = (document as? JSONObject)?.optJSONArray("categories") ?: JSONArray()
+        val restored = (0 until savedCategories.length()).map { index ->
+            val category = savedCategories.getJSONObject(index)
+            Category(category.getString("id"), category.getString("label"), "📁", "Site ou app")
+        }
+        val categoryIds = (Categories + restored).map { it.id }.toSet()
         val list = (0 until arr.length()).map {
             val o = arr.getJSONObject(it)
-            Entry(o.getString("id"), categoryOf(o.optString("cat", "outros")).id, o.getString("site"), o.getString("user"), o.getString("pw"))
+            val categoryId = o.optString("cat", "outros")
+            Entry(o.getString("id"), categoryId.takeIf { it in categoryIds } ?: "outros",
+                o.getString("site"), o.getString("user"), o.getString("pw"))
         }
         salt = s; key = k
         items.clear(); items.addAll(list)
+        customCategories.clear(); customCategories.addAll(restored)
         unlocked = true
         true
     } catch (e: Exception) {
@@ -135,6 +149,16 @@ class VaultStore(private val file: File) {
         unlocked = false
         key = null
         items.clear()
+        customCategories.clear()
+    }
+
+    fun addCategory(label: String): Boolean {
+        val name = label.trim()
+        if (name.isEmpty() || categories.any { it.label.equals(name, ignoreCase = true) }) return false
+        val category = Category(UUID.randomUUID().toString(), name, "📁", "Site ou app")
+        persist(customCategories + category)
+        customCategories.add(category)
+        return true
     }
 
     fun add(cat: String, site: String, user: String, pw: String) {
@@ -147,15 +171,27 @@ class VaultStore(private val file: File) {
         persist()
     }
 
-    private fun persist() {
+    private fun persist(savedCategories: List<Category> = customCategories) {
         val arr = JSONArray()
         items.forEach {
             arr.put(JSONObject().put("id", it.id).put("cat", it.cat).put("site", it.site).put("user", it.user).put("pw", it.pw))
         }
-        val blob = Crypto.encrypt(key!!, arr.toString().toByteArray())
-        val tmp = File(file.parentFile, "vault.tmp")
-        tmp.writeBytes(salt + blob)
-        tmp.renameTo(file)
+        val categoryArray = JSONArray()
+        savedCategories.forEach { category ->
+            categoryArray.put(JSONObject().put("id", category.id).put("label", category.label))
+        }
+        val payload = if (savedCategories.isEmpty()) arr else
+            JSONObject().put("entries", arr).put("categories", categoryArray)
+        val blob = Crypto.encrypt(key!!, payload.toString().toByteArray(Charsets.UTF_8))
+        val atomicFile = android.util.AtomicFile(file)
+        val output = atomicFile.startWrite()
+        try {
+            output.write(salt + blob)
+            atomicFile.finishWrite(output)
+        } catch (exception: Exception) {
+            atomicFile.failWrite(output)
+            throw exception
+        }
     }
 }
 

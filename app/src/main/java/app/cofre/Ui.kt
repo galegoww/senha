@@ -29,9 +29,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private val nightColors = darkColorScheme(
+    primary = Color(0xFFC49AF6),
+    onPrimary = Color(0xFF21122E),
+    background = Color(0xFF17171D),
+    onBackground = Color(0xFFF6F2FA),
+    surface = Color(0xFF17171D),
+    onSurface = Color(0xFFF6F2FA),
+    onSurfaceVariant = Color(0xFFD2CADB),
+    outline = Color(0xFF93869F),
+    surfaceVariant = Color(0xFF26252E)
+)
+
 @Composable
 fun Root(store: VaultStore) {
-    if (store.unlocked) Home(store) else LockScreen(store)
+    if (store.unlocked) MaterialTheme(colorScheme = nightColors) { Home(store) }
+    else LockScreen(store)
 }
 
 @Composable
@@ -43,16 +56,7 @@ fun LockScreen(store: VaultStore) {
     var busy by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val colors = darkColorScheme(
-        primary = Color(0xFFC49AF6),
-        onPrimary = Color(0xFF21122E),
-        background = Color(0xFF17171D),
-        onBackground = Color(0xFFF6F2FA),
-        surface = Color(0xFF17171D),
-        onSurface = Color(0xFFF6F2FA),
-        onSurfaceVariant = Color(0xFFD2CADB),
-        outline = Color(0xFF93869F)
-    )
+    val colors = nightColors
 
     MaterialTheme(colorScheme = colors) {
         Surface(Modifier.fillMaxSize(), color = colors.background) {
@@ -224,6 +228,7 @@ fun GeneratorTab(store: VaultStore) {
 
     if (saving) {
         EntryDialog(
+            store = store,
             title = "Salvar no cofre", initialPw = pw, initialCat = "bancos",
             onDismiss = { saving = false },
             onSave = { c, s, u, p ->
@@ -250,6 +255,7 @@ private fun Opt(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
 /** Diálogo para salvar senha: escolhe a categoria, o nome, o usuário e a senha (gerada ou digitada). */
 @Composable
 fun EntryDialog(
+    store: VaultStore,
     title: String,
     initialPw: String,
     initialCat: String,
@@ -272,7 +278,7 @@ fun EntryDialog(
                     Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Categories.forEach { k ->
+                    store.categories.forEach { k ->
                         FilterChip(
                             selected = cat == k.id, onClick = { cat = k.id },
                             label = { Text("${k.emoji} ${k.label}") }
@@ -281,7 +287,7 @@ fun EntryDialog(
                 }
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
-                    site, { site = it; error = false }, label = { Text(categoryOf(cat).hint) },
+                    site, { site = it; error = false }, label = { Text(store.categoryOf(cat).hint) },
                     singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
@@ -314,79 +320,93 @@ fun EntryDialog(
 
 @Composable
 fun VaultTab(store: VaultStore) {
-    var q by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf("") }
-    var adding by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var categoryId by remember { mutableStateOf<String?>(null) }
+    var addingPassword by remember { mutableStateOf(false) }
+    var addingCategory by remember { mutableStateOf(false) }
+    val selected = categoryId
+    val enteredCategory = selected?.let(store::categoryOf)
 
-    val list = store.items.filter {
-        (filter.isEmpty() || it.cat == filter) && (it.site + " " + it.user).contains(q, ignoreCase = true)
-    }
-    val groups = Categories.mapNotNull { c ->
-        val l = list.filter { it.cat == c.id }
-        if (l.isEmpty()) null else c to l
+    androidx.activity.compose.BackHandler(enabled = selected != null) {
+        categoryId = null
+        query = ""
     }
 
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = filter.isEmpty(), onClick = { filter = "" },
-                    label = { Text("Todos (${store.items.size})") }
-                )
-                Categories.forEach { k ->
-                    val count = store.items.count { it.cat == k.id }
-                    FilterChip(
-                        selected = filter == k.id, onClick = { filter = k.id },
-                        label = { Text("${k.emoji} ${k.label} ($count)") }
-                    )
-                }
-            }
-            OutlinedTextField(
-                value = q, onValueChange = { q = it }, placeholder = { Text("Buscar no cofre") },
-                singleLine = true, modifier = Modifier.fillMaxWidth()
-            )
-            if (list.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        if (store.items.isEmpty()) "Cofre vazio. Toque em + para adicionar sua primeira senha."
-                        else "Nada encontrado aqui.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp)
-                ) {
-                    groups.forEach { (c, l) ->
-                        item(key = "h-" + c.id) {
-                            Text(
-                                "${c.emoji}  ${c.label}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(top = 8.dp)
-                            )
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        if (enteredCategory != null) {
+            TextButton(onClick = { categoryId = null; query = "" }) { Text("‹ Categorias") }
+            Text("${enteredCategory.emoji}  ${enteredCategory.label}", style = MaterialTheme.typography.titleLarge)
+        }
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("Buscar no cofre") },
+            singleLine = true,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+        )
+
+        val showingCategories = selected == null && query.isBlank()
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 16.dp)
+        ) {
+            if (showingCategories) {
+                items(store.categories, key = { it.id }) { category ->
+                    val count = store.items.count { it.cat == category.id }
+                    ElevatedCard(onClick = { categoryId = category.id }, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            val icon = when (category.id) {
+                                "bancos" -> R.drawable.cofre_bancos
+                                "casa" -> R.drawable.cofre_casa
+                                "computador" -> R.drawable.cofre_computador
+                                "google" -> R.drawable.cofre_google
+                                "navegadores" -> R.drawable.cofre_navegadores
+                                else -> R.drawable.cofre_outros
+                            }
+                            Icon(painterResource(icon), contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+                            Text(category.label, Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                            Text(if (count == 1) "1 senha" else "$count senhas",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("›", color = MaterialTheme.colorScheme.primary)
                         }
-                        items(l, key = { it.id }) { EntryCard(store, it) }
                     }
                 }
+                item {
+                    OutlinedButton(onClick = { addingCategory = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("+ Nova categoria")
+                    }
+                }
+            } else {
+                val matches = store.items.filter { entry ->
+                    (selected == null || entry.cat == selected) &&
+                        (entry.site + " " + entry.user).contains(query.trim(), ignoreCase = true)
+                }
+                if (matches.isEmpty()) {
+                    item { Text(if (query.isBlank()) "Nenhuma senha nesta categoria." else "Nenhuma senha encontrada.") }
+                }
+                items(matches, key = { it.id }) { EntryCard(store, it) }
             }
         }
-        FloatingActionButton(
-            onClick = { adding = true },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
-        ) { Icon(Icons.Default.Add, contentDescription = "Adicionar senha") }
+        Button(onClick = { addingPassword = true }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+            Text("+ Adicionar senha")
+        }
     }
 
-    if (adding) {
+    if (addingCategory) {
+        CategoryDialog(store = store, onDismiss = { addingCategory = false })
+    }
+    if (addingPassword) {
         EntryDialog(
-            title = "Adicionar senha", initialPw = "", initialCat = filter.ifEmpty { "bancos" },
-            onDismiss = { adding = false },
-            onSave = { c, s, u, p -> store.add(c, s, u, p); adding = false }
+            store = store, title = "Adicionar senha", initialPw = "", initialCat = selected ?: "bancos",
+            onDismiss = { addingPassword = false },
+            onSave = { c, s, u, p -> store.add(c, s, u, p); addingPassword = false }
         )
     }
 }
