@@ -78,6 +78,7 @@ fun LockScreen(store: VaultStore) {
     var err by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var restoring by remember { mutableStateOf(false) }
+    var generatingMasterPhrase by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val colors = nightColors
@@ -102,7 +103,7 @@ fun LockScreen(store: VaultStore) {
                     if (first) {
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            "Crie uma frase-senha com pelo menos 15 caracteres. Guarde-a em um local seguro.",
+                            "Use uma frase que só você conhece ou gere uma frase aleatória.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -120,6 +121,9 @@ fun LockScreen(store: VaultStore) {
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (first) {
+                        TextButton(onClick = { generatingMasterPhrase = true }, enabled = !busy) {
+                            Text("Gerar frase-senha")
+                        }
                         Spacer(Modifier.height(10.dp))
                         OutlinedTextField(
                             value = pw2, onValueChange = { pw2 = it }, label = { Text("Repita a senha mestra") },
@@ -164,6 +168,17 @@ fun LockScreen(store: VaultStore) {
                 }
             }
         }
+    }
+    if (generatingMasterPhrase) MaterialTheme(colorScheme = colors) {
+        MasterPhraseDialog(
+            onDismiss = { generatingMasterPhrase = false },
+            onUse = { phrase ->
+                pw = phrase
+                pw2 = phrase
+                err = ""
+                generatingMasterPhrase = false
+            }
+        )
     }
     if (restoring) MaterialTheme(colorScheme = colors) {
         RestoreVaultDialog(store) { restoring = false }

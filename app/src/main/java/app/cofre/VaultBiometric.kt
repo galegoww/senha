@@ -43,11 +43,11 @@ internal fun BiometricUnlockButton(store: VaultStore) {
     var message by remember { mutableStateOf("") }
     TextButton(onClick = {
         if (biometric.enabled) biometric.unlock(store) { message = it }
-        else message = "Entre com a senha mestra e ative a digital no menu do Cofre."
+        else message = "Entre com a senha mestra e ative a biometria no menu do Cofre."
     }) {
         Icon(painterResource(R.drawable.cofre_fingerprint), contentDescription = null)
         Spacer(Modifier.width(8.dp))
-        Text("Desbloquear com digital")
+        Text("Desbloquear com digital ou rosto")
     }
     if (message.isNotEmpty()) {
         Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -64,6 +64,14 @@ internal class VaultBiometric(private val context: Context) {
 
     @Suppress("DEPRECATION")
     fun enable(store: VaultStore, status: (String) -> Unit) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val manager = context.getSystemService(android.hardware.biometrics.BiometricManager::class.java)
+            if (manager.canAuthenticate(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                != android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS) {
+                status("Cadastre uma digital ou um rosto compatível nas configurações do Android.")
+                return
+            }
+        }
         try {
             val parameters = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -80,7 +88,7 @@ internal class VaultBiometric(private val context: Context) {
                 generateKey()
             }
             val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key) }
-            authenticate("Ativar desbloqueio por digital", cipher, status) { authorized ->
+            authenticate("Ativar desbloqueio por biometria", cipher, status) { authorized ->
                 val encrypted = store.wrapBiometricKey(authorized)
                 if (encrypted == null) {
                     status("Desbloqueie o cofre com a senha mestra para ativar a digital.")
@@ -96,10 +104,10 @@ internal class VaultBiometric(private val context: Context) {
                     throw exception
                 }
                 enabled = true
-                status("Desbloqueio por digital ativado.")
+                status("Desbloqueio por biometria ativado.")
             }
         } catch (_: Exception) {
-            status("Digital indisponível. Confira a biometria nas configurações do Android.")
+            status("Biometria forte indisponível. Confira as configurações do Android.")
         }
     }
 
@@ -120,7 +128,7 @@ internal class VaultBiometric(private val context: Context) {
                 }
             }
         } catch (_: Exception) {
-            status("Use a senha mestra e reconfigure a digital no menu do Cofre.")
+            status("Use a senha mestra e reconfigure a biometria no menu do Cofre.")
         }
     }
 
@@ -130,7 +138,7 @@ internal class VaultBiometric(private val context: Context) {
             keyStore().deleteEntry(ALIAS)
             file.delete()
             enabled = false
-            status("Desbloqueio por digital desativado.")
+            status("Desbloqueio por biometria desativado.")
         } catch (_: Exception) {
             status("Não foi possível desativar a digital.")
         }

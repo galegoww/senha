@@ -62,7 +62,7 @@ fun CredentialOptions(store: VaultStore) {
             })
             if (biometric != null) {
                 DropdownMenuItem(
-                    text = { Text(if (biometric.enabled) "Desativar desbloqueio por digital" else "Ativar desbloqueio por digital") },
+                    text = { Text(if (biometric.enabled) "Desativar desbloqueio por digital ou rosto" else "Ativar desbloqueio por digital ou rosto") },
                     onClick = {
                         menu = false
                         if (biometric.enabled) biometric.disable { result -> status = result }
