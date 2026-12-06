@@ -61,14 +61,23 @@ fun CredentialOptions(store: VaultStore) {
                 openCsv.launch(arrayOf("text/*", "application/csv", "application/octet-stream"))
             })
             if (biometric != null) {
-                DropdownMenuItem(
-                    text = { Text(if (biometric.enabled) "Desativar desbloqueio por digital ou rosto" else "Ativar desbloqueio por digital ou rosto") },
-                    onClick = {
+                if (biometric.supportsDeviceCredential && !biometric.usesDeviceCredential) {
+                    DropdownMenuItem(text = { Text("Ativar biometria ou PIN do celular") }, onClick = {
                         menu = false
-                        if (biometric.enabled) biometric.disable { result -> status = result }
-                        else biometric.enable(store) { result -> status = result }
-                    }
-                )
+                        biometric.enable(store) { result -> status = result }
+                    })
+                } else if (!biometric.enabled) {
+                    DropdownMenuItem(text = { Text("Ativar desbloqueio por digital ou rosto") }, onClick = {
+                        menu = false
+                        biometric.enable(store) { result -> status = result }
+                    })
+                }
+                if (biometric.enabled) {
+                    DropdownMenuItem(text = { Text("Desativar desbloqueio pelo Android") }, onClick = {
+                        menu = false
+                        biometric.disable { result -> status = result }
+                    })
+                }
             }
             if (Build.VERSION.SDK_INT >= 28) {
                 DropdownMenuItem(text = { Text("Ativar salvamento pelo Android") }, onClick = {

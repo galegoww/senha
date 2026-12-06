@@ -128,6 +128,7 @@ class VaultStore(private val file: File) {
             try {
                 installNewVault(pw, contents.first, contents.second)
                 android.util.AtomicFile(File(file.parentFile, "biometric-key.bin")).delete()
+                android.util.AtomicFile(File(file.parentFile, "device-unlock-key.bin")).delete()
             } catch (_: java.io.IOException) {
                 activate(savedKey, container.salt, true, contents.first, contents.second)
             }
