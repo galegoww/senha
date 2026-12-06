@@ -1,5 +1,6 @@
 package app.cofre
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,7 +16,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -38,52 +41,91 @@ fun LockScreen(store: VaultStore) {
     var pw2 by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var visible by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val colors = darkColorScheme(
+        primary = Color(0xFFC49AF6),
+        onPrimary = Color(0xFF21122E),
+        background = Color(0xFF17171D),
+        onBackground = Color(0xFFF6F2FA),
+        surface = Color(0xFF17171D),
+        onSurface = Color(0xFFF6F2FA),
+        onSurfaceVariant = Color(0xFFD2CADB),
+        outline = Color(0xFF93869F)
+    )
 
-    Column(
-        Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(24.dp),
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text("Cofre", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            if (first) "Crie uma senha mestra. Ela protege tudo e não pode ser recuperada se você esquecer."
-            else "Digite a senha mestra para abrir.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(20.dp))
-        OutlinedTextField(
-            value = pw, onValueChange = { pw = it }, label = { Text("Senha mestra") },
-            singleLine = true, visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth()
-        )
-        if (first) {
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = pw2, onValueChange = { pw2 = it }, label = { Text("Repita a senha mestra") },
-                singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        Text(err, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp))
-        Button(
-            onClick = {
-                scope.launch {
-                    busy = true
-                    err = withContext(Dispatchers.Default) {
-                        if (first) when {
-                            pw.length < 8 -> "Use pelo menos 8 caracteres."
-                            pw != pw2 -> "As senhas não coincidem."
-                            else -> { store.create(pw.toCharArray()); "" }
-                        } else if (store.open(pw.toCharArray())) "" else "Senha mestra incorreta."
+    MaterialTheme(colorScheme = colors) {
+        Surface(Modifier.fillMaxSize(), color = colors.background) {
+            Box(
+                Modifier.fillMaxSize().systemBarsPadding().imePadding(),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    Modifier.widthIn(max = 440.dp).fillMaxWidth()
+                        .verticalScroll(rememberScrollState()).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Image(
+                        painterResource(R.drawable.ic_launcher_foreground),
+                        contentDescription = null,
+                        modifier = Modifier.size(108.dp)
+                    )
+                    Text("Cofre", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                    if (first) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            "Crie uma senha mestra. Se você esquecê-la, não poderá recuperá-la.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                    busy = false
+                    Spacer(Modifier.height(24.dp))
+                    OutlinedTextField(
+                        value = pw, onValueChange = { pw = it }, label = { Text("Senha mestra") },
+                        singleLine = true,
+                        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            TextButton(onClick = { visible = !visible }) {
+                                Text(if (visible) "Ocultar" else "Mostrar")
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (first) {
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = pw2, onValueChange = { pw2 = it }, label = { Text("Repita a senha mestra") },
+                            singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Text(err, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp))
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                err = withContext(Dispatchers.Default) {
+                                    if (first) when {
+                                        pw.length < 8 -> "Use pelo menos 8 caracteres."
+                                        pw != pw2 -> "As senhas não coincidem."
+                                        else -> { store.create(pw.toCharArray()); "" }
+                                    } else if (store.open(pw.toCharArray())) "" else "Senha mestra incorreta."
+                                }
+                                busy = false
+                            }
+                        },
+                        enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp)
+                    ) { Text(if (busy) "Aguarde…" else if (first) "Criar cofre" else "Desbloquear cofre") }
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        "Senhas salvas neste aparelho",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-            },
-            enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp)
-        ) { Text(if (busy) "Aguarde…" else if (first) "Criar cofre" else "Abrir cofre") }
+            }
+        }
     }
 }
 
