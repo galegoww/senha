@@ -1,22 +1,17 @@
-COFRE - app Android de senhas (Kotlin + Jetpack Compose)
+Cofre Android
 
-COMO GERAR O APK
-1. Instale o Android Studio (https://developer.android.com/studio).
-2. File > Open > escolha a pasta "Cofre". Aguarde o Gradle sincronizar.
-3. Build > Build Bundle(s) / APK(s) > Build APK(s).
-4. O arquivo fica em app/build/outputs/apk/debug/app-debug.apk.
-5. Passe o APK para o celular e instale (permita "fontes desconhecidas").
-   Ou conecte o celular por USB (depuração USB ligada) e clique em Run.
+Para gerar a versão de produção, execute Gerar APK no GitHub Actions.
+O artefato Cofre-release-unsigned deve ser alinhado e assinado com a chave
+de produção do Cofre em um ambiente autorizado. Use a mesma chave para todas
+as versões de produção. Não envie a chave privada nem a senha ao repositório.
 
-SEGURANCA
-- Senha mestra -> PBKDF2-HMAC-SHA256 (250 mil iteracoes) -> chave AES-256-GCM.
-- Cofre salvo criptografado em arquivo privado do app (sem backup na nuvem).
-- Bloqueia capturas de tela, bloqueia apos 1 min em segundo plano,
-  e limpa a area de transferencia apos 30 s.
-- Sem permissao de internet.
+No menu do Cofre, Exportar backup criptografado cria um arquivo .cofre.
+Guarde a chave de recuperação de cada cópia separada do arquivo.
+Na tela de criação de um cofre, Restaurar backup abre o arquivo com a
+chave de recuperação e pede uma nova frase-senha de pelo menos 15 caracteres.
+A restauração não substitui um cofre existente.
 
-GERAR O APK SEM ANDROID STUDIO (GitHub)
-1. Crie uma conta em github.com e um repositorio novo (privado serve).
-2. Envie o conteudo desta pasta (Add file > Upload files), incluindo a pasta .github.
-3. Aba Actions > "Gerar APK" > Run workflow. Espere uns 5 minutos.
-4. Abra a execucao concluida e baixe "Cofre-apk" em Artifacts. Dentro do zip esta o app-debug.apk.
+Migração de APKs de depuração: a primeira versão de produção tem assinatura
+diferente. Preserve a instalação original até verificar uma cópia
+criptografada restaurável. A restauração aceita o arquivo vault.bin das
+versões anteriores mediante a senha mestra original.

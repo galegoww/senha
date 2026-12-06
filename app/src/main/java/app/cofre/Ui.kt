@@ -29,7 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val nightColors = darkColorScheme(
+internal val nightColors = darkColorScheme(
     primary = Color(0xFFC49AF6),
     onPrimary = Color(0xFF21122E),
     background = Color(0xFF17171D),
@@ -77,6 +77,7 @@ fun LockScreen(store: VaultStore) {
     var pw2 by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var restoring by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val colors = nightColors
@@ -101,7 +102,7 @@ fun LockScreen(store: VaultStore) {
                     if (first) {
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            "Crie uma senha mestra. Se você esquecê-la, não poderá recuperá-la.",
+                            "Crie uma frase-senha com pelo menos 15 caracteres. Guarde-a em um local seguro.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -134,9 +135,14 @@ fun LockScreen(store: VaultStore) {
                                 busy = true
                                 err = withContext(Dispatchers.Default) {
                                     if (first) when {
-                                        pw.length < 8 -> "Use pelo menos 8 caracteres."
+                                        pw.length < VaultStore.MIN_MASTER_LENGTH -> "Use pelo menos ${VaultStore.MIN_MASTER_LENGTH} caracteres."
                                         pw != pw2 -> "As senhas não coincidem."
-                                        else -> { store.create(pw.toCharArray()); "" }
+                                        else -> try {
+                                            store.create(pw.toCharArray())
+                                            ""
+                                        } catch (_: java.io.IOException) {
+                                            "Não foi possível criar o cofre."
+                                        }
                                     } else if (store.open(pw.toCharArray())) "" else "Senha mestra incorreta."
                                 }
                                 busy = false
@@ -144,7 +150,11 @@ fun LockScreen(store: VaultStore) {
                         },
                         enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp)
                     ) { Text(if (busy) "Aguarde…" else if (first) "Criar cofre" else "Desbloquear cofre") }
-                    if (!first) BiometricUnlockButton(store)
+                    if (first) {
+                        TextButton(onClick = { restoring = true }, enabled = !busy) {
+                            Text("Restaurar backup")
+                        }
+                    } else BiometricUnlockButton(store)
                     Spacer(Modifier.height(16.dp))
                     Text(
                         "Senhas salvas neste aparelho",
@@ -154,6 +164,9 @@ fun LockScreen(store: VaultStore) {
                 }
             }
         }
+    }
+    if (restoring) MaterialTheme(colorScheme = colors) {
+        RestoreVaultDialog(store) { restoring = false }
     }
 }
 
@@ -229,7 +242,9 @@ fun GeneratorTab(store: VaultStore) {
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(onClick = { nonce++ }, modifier = Modifier.weight(1f)) { Text("Gerar outra") }
-                    Button(onClick = { copySecret(ctx, pw, "Senha copiada") }, modifier = Modifier.weight(1f)) { Text("Copiar") }
+                    if (android.os.Build.VERSION.SDK_INT >= 29) {
+                        Button(onClick = { copySecret(ctx, pw, "Senha copiada") }, modifier = Modifier.weight(1f)) { Text("Copiar") }
+                    }
                 }
             }
         }
@@ -327,6 +342,7 @@ fun EntryDialog(
                 OutlinedTextField(
                     pw, { pw = it; error = false }, label = { Text("Senha") }, singleLine = true,
                     visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     trailingIcon = { TextButton(onClick = { show = !show }) { Text(if (show) "Ocultar" else "Mostrar") } },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -455,7 +471,9 @@ private fun EntryCard(store: VaultStore, e: Entry) {
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { shown = !shown }) { Text(if (shown) "Ocultar" else "Mostrar") }
-                Button(onClick = { copySecret(ctx, e.pw, "Senha copiada") }) { Text("Copiar") }
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    Button(onClick = { copySecret(ctx, e.pw, "Senha copiada") }) { Text("Copiar") }
+                }
                 TextButton(onClick = { if (confirm) store.remove(e.id) else confirm = true }) {
                     Text(if (confirm) "Confirmar" else "Excluir", color = MaterialTheme.colorScheme.error)
                 }

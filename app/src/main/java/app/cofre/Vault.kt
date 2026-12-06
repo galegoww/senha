@@ -44,11 +44,15 @@ object Crypto {
     fun randomBytes(n: Int) = ByteArray(n).also { rng.nextBytes(it) }
     fun randomInt(bound: Int) = rng.nextInt(bound)
 
-    fun deriveKey(pw: CharArray, salt: ByteArray): SecretKey {
-        val spec = PBEKeySpec(pw, salt, 250_000, 256)
-        val raw = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-        spec.clearPassword()
-        return SecretKeySpec(raw, "AES")
+    fun deriveKey(pw: CharArray, salt: ByteArray, rounds: Int): SecretKey {
+        val spec = PBEKeySpec(pw, salt, rounds, 256)
+        try {
+            val raw = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+            return try { SecretKeySpec(raw, "AES") } finally { raw.fill(0) }
+        } finally {
+            spec.clearPassword()
+            pw.fill('\u0000')
+        }
     }
 
     /** Retorna iv (12 bytes) + texto cifrado. */
@@ -105,61 +109,57 @@ class VaultStore(private val file: File) {
     fun categoryOf(id: String) = categories.firstOrNull { it.id == id } ?: Categories.last()
     private var key: SecretKey? = null
     private var salt = ByteArray(0)
+    private var legacy = false
 
     fun exists() = file.exists()
 
+    @Synchronized
     fun create(pw: CharArray) {
-        salt = Crypto.randomBytes(16)
-        key = Crypto.deriveKey(pw, salt)
-        items.clear()
-        customCategories.clear()
-        persist()
-        unlocked = true
+        check(!exists())
+        installNewVault(pw, emptyList(), emptyList())
     }
 
-    fun open(pw: CharArray): Boolean = openWithKey { salt -> Crypto.deriveKey(pw, salt) }
-
-    fun openWithBiometric(rawKey: ByteArray): Boolean =
-        openWithKey { SecretKeySpec(rawKey, "AES") }
-
-    fun wrapBiometricKey(cipher: Cipher): ByteArray? {
-        if (!unlocked) return null
-        val rawKey = key?.encoded ?: return null
-        return try {
-            cipher.doFinal(rawKey)
-        } finally {
-            rawKey.fill(0)
+    @Synchronized
+    fun open(pw: CharArray): Boolean = try {
+        val container = readVault(android.util.AtomicFile(file).readFully())
+        val savedKey = Crypto.deriveKey(pw.copyOf(), container.salt, container.rounds)
+        val contents = decryptContents(savedKey, container.encrypted)
+        if (container.legacy) {
+            try {
+                installNewVault(pw, contents.first, contents.second)
+                android.util.AtomicFile(File(file.parentFile, "biometric-key.bin")).delete()
+            } catch (_: java.io.IOException) {
+                activate(savedKey, container.salt, true, contents.first, contents.second)
+            }
+        } else {
+            activate(savedKey, container.salt, false, contents.first, contents.second)
         }
-    }
-
-    private fun openWithKey(loadKey: (ByteArray) -> SecretKey): Boolean = try {
-        val data = android.util.AtomicFile(file).readFully()
-        val s = data.copyOfRange(0, 16)
-        val k = loadKey(s)
-        val payload = String(Crypto.decrypt(k, data.copyOfRange(16, data.size)), Charsets.UTF_8)
-        val document = org.json.JSONTokener(payload).nextValue()
-        val arr = if (document is JSONObject) document.getJSONArray("entries") else document as JSONArray
-        val savedCategories = (document as? JSONObject)?.optJSONArray("categories") ?: JSONArray()
-        val restored = (0 until savedCategories.length()).map { index ->
-            val category = savedCategories.getJSONObject(index)
-            Category(category.getString("id"), category.getString("label"), "📁", "Site ou app")
-        }
-        val categoryIds = (Categories + restored).map { it.id }.toSet()
-        val list = (0 until arr.length()).map {
-            val o = arr.getJSONObject(it)
-            val categoryId = o.optString("cat", "outros")
-            Entry(o.getString("id"), categoryId.takeIf { it in categoryIds } ?: "outros",
-                o.getString("site"), o.getString("user"), o.getString("pw"))
-        }
-        salt = s; key = k
-        items.clear(); items.addAll(list)
-        customCategories.clear(); customCategories.addAll(restored)
-        unlocked = true
         true
-    } catch (e: Exception) {
+    } catch (_: Exception) {
+        false
+    } finally {
+        pw.fill('\u0000')
+    }
+
+    @Synchronized
+    fun openWithBiometric(rawKey: ByteArray): Boolean = try {
+        val container = readVault(android.util.AtomicFile(file).readFully())
+        val biometricKey = SecretKeySpec(rawKey, "AES")
+        val contents = decryptContents(biometricKey, container.encrypted)
+        activate(biometricKey, container.salt, container.legacy, contents.first, contents.second)
+        true
+    } catch (_: Exception) {
         false
     }
 
+    @Synchronized
+    fun wrapBiometricKey(cipher: Cipher): ByteArray? {
+        if (!unlocked) return null
+        val rawKey = key?.encoded ?: return null
+        return try { cipher.doFinal(rawKey) } finally { rawKey.fill(0) }
+    }
+
+    @Synchronized
     fun lock() {
         unlocked = false
         key = null
@@ -167,26 +167,31 @@ class VaultStore(private val file: File) {
         customCategories.clear()
     }
 
+    @Synchronized
     fun addCategory(label: String): Boolean {
         val name = label.trim()
         if (name.isEmpty() || categories.any { it.label.equals(name, ignoreCase = true) }) return false
         val category = Category(UUID.randomUUID().toString(), name, "📁", "Site ou app")
-        persist(customCategories + category)
+        persist(savedCategories = customCategories + category)
         customCategories.add(category)
         return true
     }
 
+    @Synchronized
     fun add(cat: String, site: String, user: String, pw: String) {
         val entry = Entry(UUID.randomUUID().toString(), cat, site, user, pw)
         persist(savedEntries = listOf(entry) + items)
         items.add(0, entry)
     }
 
+    @Synchronized
     fun remove(id: String) {
+        val remaining = items.filterNot { it.id == id }
+        persist(savedEntries = remaining)
         items.removeAll { it.id == id }
-        persist()
     }
 
+    @Synchronized
     fun importLogins(logins: List<LoginCandidate>): Int {
         check(unlocked)
         val seen = items.mapTo(mutableSetOf()) { Triple(it.site, it.user, it.pw) }
@@ -201,45 +206,145 @@ class VaultStore(private val file: File) {
         return added.size
     }
 
-    private fun persist(
-        savedCategories: List<Category> = customCategories,
-        savedEntries: List<Entry> = items
+    @Synchronized
+    fun exportBackup(secret: ByteArray): ByteArray {
+        check(unlocked)
+        val plain = encodeContents(items, customCategories)
+        return try { VaultBackup.seal(secret, plain) } finally { plain.fill(0) }
+    }
+
+    @Synchronized
+    fun restoreBackup(data: ByteArray, recovery: CharArray, newPassword: CharArray) {
+        try {
+            check(!exists())
+            require(newPassword.size >= MIN_MASTER_LENGTH)
+            val contents = if (VaultBackup.isBackup(data)) {
+                val plain = VaultBackup.unseal(data, recovery)
+                try { decodeContents(plain) } finally { plain.fill(0) }
+            } else {
+                val old = readVault(data)
+                val oldKey = Crypto.deriveKey(recovery, old.salt, old.rounds)
+                decryptContents(oldKey, old.encrypted)
+            }
+            installNewVault(newPassword, contents.first, contents.second)
+        } finally {
+            recovery.fill('\u0000')
+            newPassword.fill('\u0000')
+        }
+    }
+
+    private fun installNewVault(pw: CharArray, entries: List<Entry>, savedCategories: List<Category>) {
+        val newSalt = Crypto.randomBytes(16)
+        val newKey = Crypto.deriveKey(pw, newSalt, CURRENT_ROUNDS)
+        writeVault(newKey, newSalt, false, entries, savedCategories)
+        activate(newKey, newSalt, false, entries, savedCategories)
+    }
+
+    private fun activate(newKey: SecretKey, newSalt: ByteArray, oldFormat: Boolean, entries: List<Entry>, savedCategories: List<Category>) {
+        salt = newSalt
+        key = newKey
+        legacy = oldFormat
+        items.clear()
+        items.addAll(entries)
+        customCategories.clear()
+        customCategories.addAll(savedCategories)
+        unlocked = true
+    }
+
+    private fun persist(savedCategories: List<Category> = customCategories, savedEntries: List<Entry> = items) {
+        writeVault(checkNotNull(key), salt, legacy, savedEntries, savedCategories)
+    }
+
+    private fun writeVault(
+        activeKey: SecretKey,
+        activeSalt: ByteArray,
+        oldFormat: Boolean,
+        entries: List<Entry>,
+        savedCategories: List<Category>
     ) {
-        val arr = JSONArray()
-        savedEntries.forEach {
-            arr.put(JSONObject().put("id", it.id).put("cat", it.cat).put("site", it.site).put("user", it.user).put("pw", it.pw))
-        }
-        val categoryArray = JSONArray()
-        savedCategories.forEach { category ->
-            categoryArray.put(JSONObject().put("id", category.id).put("label", category.label))
-        }
-        val payload = if (savedCategories.isEmpty()) arr else
-            JSONObject().put("entries", arr).put("categories", categoryArray)
-        val blob = Crypto.encrypt(key!!, payload.toString().toByteArray(Charsets.UTF_8))
+        val plain = encodeContents(entries, savedCategories)
+        val encrypted = try { Crypto.encrypt(activeKey, plain) } finally { plain.fill(0) }
+        val prefix = if (oldFormat) activeSalt else VAULT_HEADER + activeSalt
         val atomicFile = android.util.AtomicFile(file)
         val output = atomicFile.startWrite()
         try {
-            output.write(salt + blob)
+            output.write(prefix)
+            output.write(encrypted)
             atomicFile.finishWrite(output)
         } catch (exception: Exception) {
             atomicFile.failWrite(output)
             throw exception
         }
     }
+
+    private fun decryptContents(activeKey: SecretKey, encrypted: ByteArray): Pair<List<Entry>, List<Category>> {
+        val plain = Crypto.decrypt(activeKey, encrypted)
+        return try { decodeContents(plain) } finally { plain.fill(0) }
+    }
+
+    private fun encodeContents(entries: List<Entry>, savedCategories: List<Category>): ByteArray {
+        val arr = JSONArray()
+        entries.forEach {
+            arr.put(JSONObject().put("id", it.id).put("cat", it.cat).put("site", it.site).put("user", it.user).put("pw", it.pw))
+        }
+        val categoryArray = JSONArray()
+        savedCategories.forEach { category ->
+            categoryArray.put(JSONObject().put("id", category.id).put("label", category.label))
+        }
+        return JSONObject().put("entries", arr).put("categories", categoryArray).toString().toByteArray(Charsets.UTF_8)
+    }
+
+    private fun decodeContents(plain: ByteArray): Pair<List<Entry>, List<Category>> {
+        val document = org.json.JSONTokener(String(plain, Charsets.UTF_8)).nextValue()
+        val arr = if (document is JSONObject) document.getJSONArray("entries") else document as JSONArray
+        val savedCategories = (document as? JSONObject)?.optJSONArray("categories") ?: JSONArray()
+        val restored = (0 until savedCategories.length()).map { index ->
+            val category = savedCategories.getJSONObject(index)
+            Category(category.getString("id"), category.getString("label"), "📁", "Site ou app")
+        }
+        val categoryIds = (Categories + restored).map { it.id }.toSet()
+        val entries = (0 until arr.length()).map {
+            val o = arr.getJSONObject(it)
+            val categoryId = o.optString("cat", "outros")
+            Entry(o.getString("id"), categoryId.takeIf { it in categoryIds } ?: "outros",
+                o.getString("site"), o.getString("user"), o.getString("pw"))
+        }
+        return entries to restored
+    }
+
+    private class Container(val salt: ByteArray, val encrypted: ByteArray, val legacy: Boolean) {
+        val rounds get() = if (legacy) LEGACY_ROUNDS else CURRENT_ROUNDS
+    }
+
+    private fun readVault(data: ByteArray): Container {
+        val versioned = data.size >= VAULT_HEADER.size && data.copyOfRange(0, VAULT_HEADER.size).contentEquals(VAULT_HEADER)
+        val offset = if (versioned) VAULT_HEADER.size else 0
+        require(data.size >= offset + 16 + 28)
+        return Container(data.copyOfRange(offset, offset + 16), data.copyOfRange(offset + 16, data.size), !versioned)
+    }
+
+    companion object {
+        const val MIN_MASTER_LENGTH = 15
+        private const val LEGACY_ROUNDS = 250_000
+        private const val CURRENT_ROUNDS = 600_000
+        private val VAULT_HEADER = "COFRE02\u0000".toByteArray(Charsets.US_ASCII)
+    }
 }
 
-/** Copia como conteúdo sensível e limpa a área de transferência após 30 s. */
+/** Limpa somente a cópia criada por esta chamada, quando ainda acessível ao app. */
 fun copySecret(ctx: Context, text: String, msg: String = "Copiado") {
+    if (Build.VERSION.SDK_INT < 29) return
     val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
-    val clip = ClipData.newPlainText("senha", text)
-    if (Build.VERSION.SDK_INT >= 33) {
-        clip.description.extras = PersistableBundle().apply {
-            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-        }
+    val marker = UUID.randomUUID().toString()
+    val clip = ClipData.newPlainText("Senha do Cofre", text)
+    clip.description.extras = PersistableBundle().apply {
+        putBoolean("android.content.extra.IS_SENSITIVE", true)
+        putString("app.cofre.CLIP_MARKER", marker)
     }
     cm.setPrimaryClip(clip)
     Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
     Handler(Looper.getMainLooper()).postDelayed({
-        cm.setPrimaryClip(ClipData.newPlainText("", ""))
+        val currentMarker = cm.primaryClipDescription?.extras?.getString("app.cofre.CLIP_MARKER")
+        if (currentMarker == marker) cm.clearPrimaryClip()
     }, 30_000)
 }

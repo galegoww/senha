@@ -24,6 +24,7 @@ fun CredentialOptions(store: VaultStore) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<List<LoginCandidate>?>(null) }
     var status by remember { mutableStateOf("") }
     val biometric = rememberVaultBiometric()
@@ -51,6 +52,10 @@ fun CredentialOptions(store: VaultStore) {
             Icon(Icons.Default.MoreVert, contentDescription = "Opções do Cofre")
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text("Exportar backup criptografado") }, onClick = {
+                menu = false
+                exporting = true
+            })
             DropdownMenuItem(text = { Text("Importar senhas (CSV)") }, onClick = {
                 menu = false
                 openCsv.launch(arrayOf("text/*", "application/csv", "application/octet-stream"))
@@ -78,6 +83,7 @@ fun CredentialOptions(store: VaultStore) {
             }
         }
     }
+    if (exporting) ExportVaultDialog(store) { exporting = false }
     preview?.let { logins ->
         AlertDialog(
             onDismissRequest = { preview = null },

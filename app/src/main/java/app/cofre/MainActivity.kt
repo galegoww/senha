@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
     private var pendingLogin by mutableStateOf<LoginCandidate?>(null)
     private val handler = Handler(Looper.getMainLooper())
     private val clearLogin = Runnable { pendingLogin = null }
+    private val lockVault = Runnable { store.lock() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,16 +55,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(clearLogin)
+        handler.removeCallbacks(lockVault)
+        store.lock()
         super.onDestroy()
     }
 
     override fun onStop() {
         super.onStop()
         leftAt = SystemClock.elapsedRealtime()
+        handler.postDelayed(lockVault, 60_000)
     }
 
     override fun onStart() {
         super.onStart()
+        handler.removeCallbacks(lockVault)
         // Bloqueia se o app ficou mais de 1 minuto em segundo plano.
         if (leftAt != 0L && SystemClock.elapsedRealtime() - leftAt > 60_000) store.lock()
     }
