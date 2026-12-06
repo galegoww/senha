@@ -1,0 +1,163 @@
+package app.cofre
+
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PersistableBundle
+import android.widget.Toast
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.SecureRandom
+import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+import kotlin.math.ln
+
+data class Entry(val id: String, val site: String, val user: String, val pw: String)
+
+object Crypto {
+    private val rng = SecureRandom()
+
+    fun randomBytes(n: Int) = ByteArray(n).also { rng.nextBytes(it) }
+    fun randomInt(bound: Int) = rng.nextInt(bound)
+
+    fun deriveKey(pw: CharArray, salt: ByteArray): SecretKey {
+        val spec = PBEKeySpec(pw, salt, 250_000, 256)
+        val raw = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        spec.clearPassword()
+        return SecretKeySpec(raw, "AES")
+    }
+
+    /** Retorna iv (12 bytes) + texto cifrado. */
+    fun encrypt(key: SecretKey, plain: ByteArray): ByteArray {
+        val iv = randomBytes(12)
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+        return iv + c.doFinal(plain)
+    }
+
+    fun decrypt(key: SecretKey, data: ByteArray): ByteArray {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, data.copyOfRange(0, 12)))
+        return c.doFinal(data, 12, data.size - 12)
+    }
+}
+
+object Gen {
+    private const val AMBIGUOUS = "0O1lI|"
+
+    fun sets(up: Boolean, lo: Boolean, num: Boolean, sym: Boolean, noAmb: Boolean): List<String> {
+        val all = buildList {
+            if (up) add("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+            if (lo) add("abcdefghijklmnopqrstuvwxyz")
+            if (num) add("0123456789")
+            if (sym) add("!@#$%^&*()-_=+[]{};:,.?/")
+        }
+        val r = if (noAmb) all.map { s -> s.filter { it !in AMBIGUOUS } } else all
+        return r.ifEmpty { listOf("abcdefghijklmnopqrstuvwxyz") }
+    }
+
+    fun password(len: Int, sets: List<String>): String {
+        val pool = sets.joinToString("")
+        val out = sets.map { it[Crypto.randomInt(it.length)] }.toMutableList()
+        while (out.size < len) out.add(pool[Crypto.randomInt(pool.length)])
+        for (i in out.lastIndex downTo 1) {
+            val j = Crypto.randomInt(i + 1)
+            val t = out[i]; out[i] = out[j]; out[j] = t
+        }
+        return out.take(len).joinToString("")
+    }
+
+    fun bits(len: Int, sets: List<String>): Int =
+        (len * ln(sets.joinToString("").length.toDouble()) / ln(2.0)).toInt()
+}
+
+class VaultStore(private val file: File) {
+    var unlocked by mutableStateOf(false)
+        private set
+    val items = mutableStateListOf<Entry>()
+    private var key: SecretKey? = null
+    private var salt = ByteArray(0)
+
+    fun exists() = file.exists()
+
+    fun create(pw: CharArray) {
+        salt = Crypto.randomBytes(16)
+        key = Crypto.deriveKey(pw, salt)
+        items.clear()
+        persist()
+        unlocked = true
+    }
+
+    fun open(pw: CharArray): Boolean = try {
+        val data = file.readBytes()
+        val s = data.copyOfRange(0, 16)
+        val k = Crypto.deriveKey(pw, s)
+        val arr = JSONArray(String(Crypto.decrypt(k, data.copyOfRange(16, data.size))))
+        val list = (0 until arr.length()).map {
+            val o = arr.getJSONObject(it)
+            Entry(o.getString("id"), o.getString("site"), o.getString("user"), o.getString("pw"))
+        }
+        salt = s; key = k
+        items.clear(); items.addAll(list)
+        unlocked = true
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    fun lock() {
+        unlocked = false
+        key = null
+        items.clear()
+    }
+
+    fun add(site: String, user: String, pw: String) {
+        items.add(0, Entry(UUID.randomUUID().toString(), site, user, pw))
+        persist()
+    }
+
+    fun remove(id: String) {
+        items.removeAll { it.id == id }
+        persist()
+    }
+
+    private fun persist() {
+        val arr = JSONArray()
+        items.forEach {
+            arr.put(JSONObject().put("id", it.id).put("site", it.site).put("user", it.user).put("pw", it.pw))
+        }
+        val blob = Crypto.encrypt(key!!, arr.toString().toByteArray())
+        val tmp = File(file.parentFile, "vault.tmp")
+        tmp.writeBytes(salt + blob)
+        tmp.renameTo(file)
+    }
+}
+
+/** Copia como conteúdo sensível e limpa a área de transferência após 30 s. */
+fun copySecret(ctx: Context, text: String, msg: String = "Copiado") {
+    val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+    val clip = ClipData.newPlainText("senha", text)
+    if (Build.VERSION.SDK_INT >= 33) {
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    }
+    cm.setPrimaryClip(clip)
+    Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+    Handler(Looper.getMainLooper()).postDelayed({
+        cm.setPrimaryClip(ClipData.newPlainText("", ""))
+    }, 30_000)
+}
