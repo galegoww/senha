@@ -136,7 +136,7 @@ fun LockScreen(store: VaultStore) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Home(store: VaultStore) {
-    var tab by remember { mutableIntStateOf(0) }
+    var showGenerator by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -151,18 +151,18 @@ fun Home(store: VaultStore) {
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
-                    selected = tab == 0, onClick = { tab = 0 },
-                    icon = { Icon(Icons.Default.Refresh, null) }, label = { Text("Gerar") }
+                    selected = !showGenerator, onClick = { showGenerator = false },
+                    icon = { Icon(Icons.Default.Lock, null) }, label = { Text("Cofre (${store.items.size})") }
                 )
                 NavigationBarItem(
-                    selected = tab == 1, onClick = { tab = 1 },
-                    icon = { Icon(Icons.Default.Lock, null) }, label = { Text("Cofre (${store.items.size})") }
+                    selected = showGenerator, onClick = { showGenerator = true },
+                    icon = { Icon(Icons.Default.Refresh, null) }, label = { Text("Gerar") }
                 )
             }
         }
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            if (tab == 0) GeneratorTab(store) else VaultTab(store)
+            if (showGenerator) GeneratorTab(store) else VaultTab(store)
         }
     }
 }
